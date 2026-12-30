@@ -368,6 +368,9 @@ class InspectorPanel(tk.Frame):
         if self.current_node:
             self._render_active_tab()
 
+    def set_node_map(self, node_map: dict[str, dict]) -> None:
+        self.node_map = node_map
+
     def set_node(self, node: dict, preserve_scroll: bool = False, keep_interactive_state: bool = False) -> None:
         prev_id = self.current_node["id"] if self.current_node else None
         self.current_node = node

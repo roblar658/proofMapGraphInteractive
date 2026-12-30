@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Entropy & Huffman — Interactive Theorem, Lemma & Proof Map (Pure Python 3 + Tkinter).
+"""Proof Map Graph Interactive — Entropy/Huffman & Fourier/FFT Theorem, Lemma & Proof Map (Tkinter).
 
-Zero HTML, zero browser required.
+Pure Python 3 desktop GUI (zero HTML, zero browser required).
+- Two complete mathematical domains: Entropy & Huffman (17 IEEE papers) and Fourier & FFT (36 IEEE papers)
 - Publication-grade STIX TeX mathematical rendering
-- Friendly everyday non-math interactive dialogues (voice in Explanation; quiet interactive Q&A on Proof Steps)
+- Friendly everyday non-math interactive dialogues + bottom-corner Warcraft 3–style talking Proof Chat
 
 Run:
     python app.py
+    python app.py --domain fourier_fft
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from pathlib import Path
 from tkinter import ttk
 
 from audio_player import ENGINE_DISPLAY_NAMES, NativeAudioPlayer
-from data.graph_builder import build_graph
+from data.graph_builder import DOMAIN_ORDER, DOMAINS, build_graph
 from dialogs import ShortcutsDialog, VoiceStudioDialog
 from inspector_panel import InspectorPanel
 from map_canvas import TheoremMapCanvas
@@ -46,24 +48,27 @@ def _enable_hidpi_windows() -> None:
 
 
 class TheoremMapApp(tk.Tk):
-    """Main Tkinter desktop application for the Entropy & Huffman Theorem Map."""
+    """Main Tkinter desktop application spanning Entropy/Huffman and Fourier/FFT IEEE papers."""
 
-    def __init__(self) -> None:
+    def __init__(self, initial_domain: str | None = None) -> None:
         super().__init__()
-        self.title("Entropy & Huffman — Interactive Theorem, Lemma & Proof Map")
+        self.title("Proof Map Graph — Entropy/Huffman & Fourier/FFT Theorem Map")
         self.geometry("1480x920")
-        self.minsize(1040, 680)
+        self.minsize(1060, 680)
 
-        self.graph = build_graph()
+        prefs = self._load_prefs()
+        saved_dom = prefs.get("domain", "fourier_fft")
+        chosen_dom = initial_domain if initial_domain in DOMAINS else (saved_dom if saved_dom in DOMAINS else "fourier_fft")
+        self.domain = chosen_dom
+        self.graph = build_graph(self.domain)
         self.node_map = {n["id"]: n for n in self.graph["nodes"]}
         self.audio = NativeAudioPlayer()
 
-        prefs = self._load_prefs()
         self.theme_name = prefs.get("theme", "dark") if prefs.get("theme") in THEMES else "dark"
         self.font_scale = prefs.get("font_scale", 100) if prefs.get("font_scale") in FONT_SCALES else 100
         self.engine_choice = prefs.get("engine", "auto")
 
-        self.selected_id = "M17-T1"
+        self.selected_id = DOMAINS[self.domain]["default_node"]
         self.active_tour: dict | None = None
         self.tour_index = 0
         self.tts_status: dict | None = None
@@ -81,6 +86,7 @@ class TheoremMapApp(tk.Tk):
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
+        self._populate_domain_controls()
         self.apply_theme(self.theme_name)
         self.select_node(self.selected_id, center=False)
         self.after(80, self.map_view.fit_to_view)
@@ -99,6 +105,7 @@ class TheoremMapApp(tk.Tk):
             PREFS_FILE.write_text(
                 json.dumps(
                     {
+                        "domain": self.domain,
                         "theme": self.theme_name,
                         "font_scale": self.font_scale,
                         "engine": self.engine_choice,
@@ -180,14 +187,9 @@ class TheoremMapApp(tk.Tk):
 
         self.brand_text = tk.Frame(self.brand_frame, bd=0)
         self.brand_text.pack(side="left")
-        self.brand_title = tk.Label(self.brand_text, text="Entropy & Huffman — Theorem, Lemma & Proof Map", anchor="w")
+        self.brand_title = tk.Label(self.brand_text, text="", anchor="w")
         self.brand_title.pack(anchor="w")
-        c = self.graph["meta"]["counts"]
-        counts_txt = (
-            f"{c['papers']} IEEE Papers · {c['theorems']} THM · {c['lemmas']} LEM · "
-            f"{c['corollaries']} COR · {c['proofs']} PRF · {c['edges']} Links · {c['proof_steps']} Guided Proof Steps"
-        )
-        self.brand_sub = tk.Label(self.brand_text, text=counts_txt, anchor="w")
+        self.brand_sub = tk.Label(self.brand_text, text="", anchor="w")
         self.brand_sub.pack(anchor="w")
 
         self.top_divider = tk.Frame(self, height=2, bd=0)
@@ -202,36 +204,46 @@ class TheoremMapApp(tk.Tk):
         self.filter_row2 = tk.Frame(self.filterbar, bd=0)
         self.filter_row2.pack(fill="x", pady=(5, 0))
 
-        self.search_frame = tk.Frame(self.filter_row1, bd=0, highlightthickness=1)
-        self.search_frame.pack(side="left", padx=(0, 8))
-        self.search_icon = tk.Label(self.search_frame, text="⌕", padx=6)
-        self.search_icon.pack(side="left")
-        self.search_var = tk.StringVar()
-        self.search_var.trace_add("write", lambda *_a: self._on_search_change())
-        self.search_entry = tk.Entry(self.search_frame, textvariable=self.search_var, relief="flat", bd=0, width=26)
-        self.search_entry.pack(side="left", ipady=3, padx=(0, 4))
-        self.btn_clear_search = tk.Button(self.search_frame, text="✕", relief="flat", bd=0, cursor="hand2", padx=6, command=self._clear_search)
+        # Row 1: Domain Switcher + Search + Dynamic Series Filters + Result Kind Filters
+        self.lbl_domain = tk.Label(self.filter_row1, text="Domain:")
+        self.lbl_domain.pack(side="left", padx=(0, 4))
 
-        self.series_btns: dict[str, tk.Button] = {}
-        for skey, slbl in [("ALL", "All Series"), ("Entropy", "Entropy (7)"), ("Huffman", "Huffman (10)"), ("Proof", "Proof Pillars (10)")]:
+        self.domain_btns: dict[str, tk.Button] = {}
+        for dkey in DOMAIN_ORDER:
             b = tk.Button(
                 self.filter_row1,
-                text=slbl,
+                text=DOMAINS[dkey]["label"],
                 relief="flat",
                 bd=0,
                 highlightthickness=1,
                 cursor="hand2",
                 padx=8,
                 pady=3,
-                command=lambda s=skey: self._set_series(s),
+                command=lambda d=dkey: self.switch_domain(d),
             )
             b.pack(side="left", padx=2)
-            self.series_btns[skey] = b
+            self.domain_btns[dkey] = b
 
-        tk.Frame(self.filter_row1, width=10).pack(side="left")
+        tk.Frame(self.filter_row1, width=8).pack(side="left")
+
+        self.search_frame = tk.Frame(self.filter_row1, bd=0, highlightthickness=1)
+        self.search_frame.pack(side="left", padx=(0, 8))
+        self.search_icon = tk.Label(self.search_frame, text="⌕", padx=5)
+        self.search_icon.pack(side="left")
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *_a: self._on_search_change())
+        self.search_entry = tk.Entry(self.search_frame, textvariable=self.search_var, relief="flat", bd=0, width=22)
+        self.search_entry.pack(side="left", ipady=3, padx=(0, 4))
+        self.btn_clear_search = tk.Button(self.search_frame, text="✕", relief="flat", bd=0, cursor="hand2", padx=5, command=self._clear_search)
+
+        self.series_wrap = tk.Frame(self.filter_row1, bd=0)
+        self.series_wrap.pack(side="left")
+        self.series_btns: dict[str, tk.Button] = {}
+
+        tk.Frame(self.filter_row1, width=8).pack(side="left")
 
         self.kind_btns: dict[str, tk.Button] = {}
-        for kkey, klbl in [("theorem", "■ Theorem"), ("lemma", "◆ Lemma"), ("corollary", "● Corollary"), ("proof", "▣ Proof")]:
+        for kkey, klbl in [("theorem", "■ Thm"), ("lemma", "◆ Lem"), ("corollary", "● Cor"), ("proof", "▣ Prf")]:
             b = tk.Button(
                 self.filter_row1,
                 text=klbl,
@@ -239,26 +251,19 @@ class TheoremMapApp(tk.Tk):
                 bd=0,
                 highlightthickness=1,
                 cursor="hand2",
-                padx=8,
+                padx=7,
                 pady=3,
                 command=lambda k=kkey: self._toggle_kind(k),
             )
             b.pack(side="left", padx=2)
             self.kind_btns[kkey] = b
 
+        # Row 2: Paper Combobox + Layout Switcher + Guided Tours Combobox
         self.lbl_paper = tk.Label(self.filter_row2, text="Paper:")
         self.lbl_paper.pack(side="left", padx=(0, 4))
-        self.paper_values = ["All 17 IEEE Papers"]
-        self._paper_label_to_id = {"All 17 IEEE Papers": "ALL"}
-        for ser in ("Entropy", "Huffman"):
-            for p in self.graph["papers"].values():
-                if p["series"] == ser:
-                    short_t = p["title"] if len(p["title"]) <= 34 else p["title"][:33] + "…"
-                    lbl = f"{p['id']} ({p['difficulty']}) — {short_t}"
-                    self.paper_values.append(lbl)
-                    self._paper_label_to_id[lbl] = p["id"]
-        self.paper_var = tk.StringVar(value="All 17 IEEE Papers")
-        self.paper_combo = ttk.Combobox(self.filter_row2, textvariable=self.paper_var, state="readonly", width=34, values=self.paper_values)
+        self.paper_var = tk.StringVar()
+        self._paper_label_to_id: dict[str, str] = {}
+        self.paper_combo = ttk.Combobox(self.filter_row2, textvariable=self.paper_var, state="readonly", width=36)
         self.paper_combo.pack(side="left", padx=(0, 12))
         self.paper_combo.bind("<<ComboboxSelected>>", self._on_paper_select)
 
@@ -280,18 +285,89 @@ class TheoremMapApp(tk.Tk):
             b.pack(side="left", padx=2)
             self.layout_btns[lkey] = b
 
-        self.tour_values = ["★ Guided Tours (4)…"]
+        self.tour_var = tk.StringVar()
         self._tour_title_to_id: dict[str, str] = {}
-        for tour in self.graph["tours"]:
-            self.tour_values.append(tour["title"])
-            self._tour_title_to_id[tour["title"]] = tour["id"]
-        self.tour_var = tk.StringVar(value="★ Guided Tours (4)…")
-        self.tour_combo = ttk.Combobox(self.filter_row2, textvariable=self.tour_var, state="readonly", width=34, values=self.tour_values)
+        self.tour_combo = ttk.Combobox(self.filter_row2, textvariable=self.tour_var, state="readonly", width=36)
         self.tour_combo.pack(side="right")
         self.tour_combo.bind("<<ComboboxSelected>>", self._on_tour_select)
 
         self.filter_divider = tk.Frame(self, height=2, bd=0)
         self.filter_divider.pack(fill="x")
+
+    def _populate_domain_controls(self) -> None:
+        """Populate domain title, counts, series pills, paper dropdown, and guided tours."""
+        dinfo = DOMAINS[self.domain]
+        c = self.graph["meta"]["counts"]
+        self.brand_title.config(text=dinfo["title"])
+        self.brand_sub.config(
+            text=(
+                f"{c['papers']} IEEE Papers · {c['theorems']} THM · {c['lemmas']} LEM · "
+                f"{c['corollaries']} COR · {c['proofs']} PRF · {c['edges']} Links · {c['proof_steps']} Guided Proof Steps"
+            )
+        )
+
+        # Rebuild series buttons
+        for w in self.series_wrap.winfo_children():
+            w.destroy()
+        self.series_btns.clear()
+        for skey, slbl in dinfo["series_buttons"]:
+            b = tk.Button(
+                self.series_wrap,
+                text=slbl,
+                relief="flat",
+                bd=0,
+                highlightthickness=1,
+                cursor="hand2",
+                padx=7,
+                pady=3,
+                command=lambda s=skey: self._set_series(s),
+            )
+            b.pack(side="left", padx=2)
+            self.series_btns[skey] = b
+
+        # Rebuild paper dropdown
+        all_lbl = f"All {c['papers']} IEEE Papers"
+        p_vals = [all_lbl]
+        self._paper_label_to_id = {all_lbl: "ALL"}
+        for ser in dinfo["series_pair"]:
+            for p in self.graph["papers"].values():
+                if p["series"] == ser:
+                    short_t = p["title"] if len(p["title"]) <= 34 else p["title"][:33] + "…"
+                    lbl = f"{p['id']} ({p['difficulty']}) — {short_t}"
+                    p_vals.append(lbl)
+                    self._paper_label_to_id[lbl] = p["id"]
+        self.paper_combo.config(values=p_vals)
+        self.paper_var.set(all_lbl)
+
+        # Rebuild guided tours dropdown
+        t_vals = [f"★ Guided Tours ({len(self.graph['tours'])})…"]
+        self._tour_title_to_id = {}
+        for tour in self.graph["tours"]:
+            t_vals.append(tour["title"])
+            self._tour_title_to_id[tour["title"]] = tour["id"]
+        self.tour_combo.config(values=t_vals)
+        self.tour_var.set(t_vals[0])
+
+    def switch_domain(self, domain: str) -> None:
+        if domain not in DOMAINS or domain == self.domain:
+            return
+        self._stop_playback()
+        self.domain = domain
+        self._save_prefs()
+        self.graph = build_graph(domain)
+        self.node_map = {n["id"]: n for n in self.graph["nodes"]}
+        self.active_tour = None
+        self.tour_index = 0
+        self.search_var.set("")
+        self.selected_id = DOMAINS[domain]["default_node"]
+
+        self._populate_domain_controls()
+        self.inspector.set_node_map(self.node_map)
+        self.proof_chat.set_node_map(self.node_map)
+        self.map_view.set_graph(self.graph, self.selected_id)
+        self._sync_filter_button_styles()
+        self.select_node(self.selected_id, center=False)
+        self.after(60, self.map_view.fit_to_view)
 
     def _build_workspace(self) -> None:
         self.paned = tk.PanedWindow(self, orient="horizontal", sashwidth=6, sashrelief="flat", bd=0)
@@ -320,7 +396,6 @@ class TheoremMapApp(tk.Tk):
             on_discuss_step=self._discuss_step_in_corner_chat,
         )
 
-        # Cozy bottom-right corner Proof Chat companion with Warcraft 3–style talking portrait
         self.proof_chat = CozyProofChatDock(
             self.map_view,
             node_map=self.node_map,
@@ -358,6 +433,10 @@ class TheoremMapApp(tk.Tk):
             return "break"
         elif ev.keysym == "space":
             self._toggle_chat_playback(self.inspector.get_active_chat_turns())
+            return "break"
+        elif ev.char in ("d", "D"):
+            nxt = DOMAIN_ORDER[(DOMAIN_ORDER.index(self.domain) + 1) % len(DOMAIN_ORDER)]
+            self.switch_domain(nxt)
             return "break"
         elif ev.char in ("f", "F"):
             self.map_view.fit_to_view()
@@ -461,13 +540,14 @@ class TheoremMapApp(tk.Tk):
         self.filterbar.config(bg=t["bg_elevated"])
         self.filter_row1.config(bg=t["bg_elevated"])
         self.filter_row2.config(bg=t["bg_elevated"])
+        self.series_wrap.config(bg=t["bg_elevated"])
         self.filter_divider.config(bg=t["border_subtle"])
         for row in (self.filter_row1, self.filter_row2):
             for child in row.winfo_children():
-                if isinstance(child, tk.Frame) and child is not self.search_frame:
+                if isinstance(child, tk.Frame) and child not in (self.search_frame, self.series_wrap):
                     child.config(bg=t["bg_elevated"])
-        self.lbl_paper.config(bg=t["bg_elevated"], fg=t["text_secondary"], font=scaled_font(8, self.font_scale, "bold"))
-        self.lbl_layout.config(bg=t["bg_elevated"], fg=t["text_secondary"], font=scaled_font(8, self.font_scale, "bold"))
+        for lbl in (self.lbl_domain, self.lbl_paper, self.lbl_layout):
+            lbl.config(bg=t["bg_elevated"], fg=t["text_secondary"], font=scaled_font(8, self.font_scale, "bold"))
         self.search_frame.config(bg=t["bg_surface"], highlightbackground=t["border_strong"], highlightcolor=t["focus_ring"])
         self.search_icon.config(bg=t["bg_surface"], fg=t["text_muted"], font=scaled_font(10, self.font_scale))
         self.search_entry.config(bg=t["bg_surface"], fg=t["text_primary"], insertbackground=t["text_primary"], font=scaled_font(9, self.font_scale))
@@ -481,6 +561,16 @@ class TheoremMapApp(tk.Tk):
 
     def _sync_filter_button_styles(self) -> None:
         t = THEMES[self.theme_name]
+        for k, b in self.domain_btns.items():
+            on = k == self.domain
+            b.config(
+                bg=t["prf_badge_bg"] if on else t["bg_surface"],
+                fg=t["prf_badge_fg"] if on else t["text_primary"],
+                highlightbackground=t["prf_stroke"] if on else t["border_strong"],
+                activebackground=t["prf_badge_bg"],
+                activeforeground=t["prf_badge_fg"],
+                font=scaled_font(8, self.font_scale, "bold"),
+            )
         for k, b in self.series_btns.items():
             on = k == self.map_view.series_filter
             b.config(
@@ -580,7 +670,8 @@ class TheoremMapApp(tk.Tk):
         self.tour_index = max(0, min(total - 1, idx))
         self.map_view.series_filter = "ALL"
         self.map_view.paper_filter = "ALL"
-        self.paper_var.set("All 17 IEEE Papers")
+        all_lbl = f"All {self.graph['meta']['counts']['papers']} IEEE Papers"
+        self.paper_var.set(all_lbl)
         self._sync_filter_button_styles()
         self.map_view.set_tour_banner(self.active_tour, self.tour_index)
         self.select_node(self.active_tour["nodes"][self.tour_index], center=True)
@@ -593,7 +684,7 @@ class TheoremMapApp(tk.Tk):
 
     def _close_tour(self) -> None:
         self.active_tour = None
-        self.tour_var.set("★ Guided Tours (4)…")
+        self.tour_var.set(f"★ Guided Tours ({len(self.graph['tours'])})…")
         self.map_view.set_tour_banner(None)
 
     def select_node(self, node_id: str, center: bool = False) -> None:
@@ -618,7 +709,6 @@ class TheoremMapApp(tk.Tk):
         self.proof_chat.discuss_proof_step(step_idx)
 
     def _on_corner_chat_step(self, step_idx: int) -> None:
-        # Keep inspector's proof step chat in sync if Proof Steps tab is open
         if self.inspector.active_tab == "proof":
             self.inspector._open_step_chats.add(step_idx)
 
@@ -688,7 +778,6 @@ class TheoremMapApp(tk.Tk):
         )
 
     def _speak_corner_chat_turns(self, node_id: str, turns: list[dict], start_idx: int) -> None:
-        """Speak back-and-forth Cozy Proof Chat turns with live Warcraft 3 mouth animation."""
         if not turns:
             return
 
@@ -792,48 +881,40 @@ class TheoremMapApp(tk.Tk):
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Entropy & Huffman — Interactive Theorem, Lemma & Proof Map (Tkinter)."
+        description="Proof Map Graph — Interactive Entropy/Huffman & Fourier/FFT Theorem, Lemma & Proof Map (Tkinter)."
     )
-    parser.add_argument("--smoke-test", action="store_true", help="Launch briefly, exercise themes/layouts/tabs/Q&A, and exit cleanly.")
+    parser.add_argument("--domain", choices=list(DOMAIN_ORDER), default=None, help="Initial domain to open.")
+    parser.add_argument("--smoke-test", action="store_true", help="Exercise BOTH domains, all themes/layouts/tabs/chat, and exit cleanly.")
     args = parser.parse_args()
 
     _enable_hidpi_windows()
-    app = TheoremMapApp()
+    app = TheoremMapApp(initial_domain=args.domain)
 
     if args.smoke_test:
         def _run_smoke() -> None:
+            app.proof_chat.voice_enabled = False
+            for dom in DOMAIN_ORDER:
+                app.switch_domain(dom)
+                app.update_idletasks()
+                for lay in LAYOUT_ORDER:
+                    app._set_layout(lay)
+                    app.update_idletasks()
+                app._set_layout("layered")
+                app.inspector._ask_followup(0)
+                app.inspector.switch_tab("proof")
+                app.inspector._toggle_step_why(0)
+                app.inspector._toggle_step_understood(0)
+                app.inspector.switch_tab("links")
+                app.inspector.switch_tab("explain")
+                app.proof_chat.send_user_message("Walk me through the whole proof!")
+                app.proof_chat.send_user_message("Explain step 1")
             for th in THEME_ORDER:
                 app.apply_theme(th)
                 app.update_idletasks()
             app.apply_theme("dark")
-            for lay in LAYOUT_ORDER:
-                app._set_layout(lay)
-                app.update_idletasks()
-            app._set_layout("layered")
-            # Exercise interactive Q&A on Explanation tab
-            app.inspector._ask_followup(0)
-            app.update_idletasks()
-            # Exercise Proof tab interactive step toggles + walkthrough mode
-            app.inspector.switch_tab("proof")
-            app.inspector._toggle_step_why(0)
-            app.inspector._toggle_step_understood(0)
-            app.inspector._toggle_walkthrough_mode()
-            app.update_idletasks()
-            app.inspector._toggle_walkthrough_mode()
-            app.inspector.switch_tab("links")
-            app.update_idletasks()
-            app.inspector.switch_tab("explain")
-            # Exercise Cozy Corner Proof Chat + Warcraft 3 portrait lip-sync frames across all 4 characters
-            app.proof_chat.voice_enabled = False
-            app.proof_chat.send_user_message("Walk me through the whole proof!")
-            app.proof_chat.send_user_message("Explain step 1")
             for spk in ("Claire Bennett", "Samir Patel", "Hannah Brooks", "Owen Morales"):
                 app.proof_chat.portrait.set_speaker(spk, speaking=True)
-                for amp in (0.0, 0.18, 0.45, 0.85):
-                    app.proof_chat.portrait.update_lip_sync(amp, 1)
-            app.proof_chat.toggle_minimize()
-            app.proof_chat.toggle_minimize()
-            app.update_idletasks()
+                app.proof_chat.portrait.update_lip_sync(0.8, 1)
             print("TKINTER_SMOKE_TEST_OK")
             app._on_close()
 

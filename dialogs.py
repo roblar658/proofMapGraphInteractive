@@ -257,6 +257,7 @@ class ShortcutsDialog(tk.Toplevel):
         shortcuts = [
             ("/", "Focus the search box"),
             ("Space", "Play or pause the friendly Explanation Dialogue"),
+            ("D", "Switch domain (Entropy & Huffman ↔ Fourier & FFT)"),
             ("F", "Fit the entire map into view"),
             ("L", "Cycle map layout (Dependency Map → Paper Zones → Proof Focus)"),
             ("T", "Cycle contrast theme (Dark → Light → Ultra AAA 21:1 → Colorblind)"),

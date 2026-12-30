@@ -337,6 +337,18 @@ class TheoremMapCanvas(tk.Frame):
         self.tour_banner.lift()
         self.ctrl_frame.place_configure(y=96)
 
+    def set_graph(self, graph: dict, selected_id: str) -> None:
+        """Swap active domain graph (e.g., Entropy & Huffman <-> Fourier & FFT)."""
+        self.graph = graph
+        self.node_map = {n["id"]: n for n in graph["nodes"]}
+        self.selected_id = selected_id
+        self.series_filter = "ALL"
+        self.paper_filter = "ALL"
+        self.search_query = ""
+        self.set_tour_banner(None)
+        self._hide_tooltip()
+        self.fit_to_view()
+
     def _compute_positions(self) -> None:
         pos: dict[str, tuple[float, float]] = {}
         nodes = self.graph["nodes"]
@@ -446,14 +458,17 @@ class TheoremMapCanvas(tk.Frame):
                 sx, sy = self._w2s(hx, 38.0)
                 c.create_text(sx, sy, text=htxt, fill=t["text_secondary"], font=("Segoe UI", header_px, "bold"))
 
-            zones = [
-                (470, 60, 2170, 795, "zone_entropy_bg", "zone_entropy_border", "ENTROPY SERIES (7 IEEE Papers: E19, XE08, M18, XM06, XM07, V16, XH07)"),
-                (470, 812, 2170, 1782, "zone_huffman_bg", "zone_huffman_border", "HUFFMAN SERIES (10 IEEE Papers: XE09, XE10, M01, M02, M03, M17, XM08, V02, V19, XH08)"),
-                (42, 60, 338, 1530, "zone_proof_bg", "zone_proof_border", ""),
+            bands = self.graph.get("layered_bands") or [
+                {"x1": 470, "y1": 60, "x2": 2170, "y2": 795, "series": "Entropy", "label": "ENTROPY SERIES (7 IEEE Papers: E19, XE08, M18, XM06, XM07, V16, XH07)"},
+                {"x1": 470, "y1": 812, "x2": 2170, "y2": 1782, "series": "Huffman", "label": "HUFFMAN SERIES (10 IEEE Papers: XE09, XE10, M01, M02, M03, M17, XM08, V02, V19, XH08)"},
+                {"x1": 42, "y1": 60, "x2": 338, "y2": 1530, "series": "Proof", "label": ""},
             ]
-            for x1, y1, x2, y2, bg_k, bd_k, lbl in zones:
-                sx1, sy1 = self._w2s(x1, y1)
-                sx2, sy2 = self._w2s(x2, y2)
+            for b in bands:
+                ser = b["series"].lower()
+                bg_k = f"zone_{ser}_bg"
+                bd_k = f"zone_{ser}_border"
+                sx1, sy1 = self._w2s(b["x1"], b["y1"])
+                sx2, sy2 = self._w2s(b["x2"], b["y2"])
                 c.create_polygon(
                     _rounded_rect_points(sx1, sy1, sx2, sy2, 14 * s),
                     smooth=True,
@@ -461,8 +476,9 @@ class TheoremMapCanvas(tk.Frame):
                     outline=t[bd_k],
                     width=max(1.2, 2.0 * s),
                 )
+                lbl = b.get("label", "")
                 if lbl and abs(zone_px) >= 8:
-                    lx, ly = self._w2s(x1 + 22, y1 + 24)
+                    lx, ly = self._w2s(b["x1"] + 22, b["y1"] + 24)
                     c.create_text(lx, ly, text=lbl, anchor="w", fill=t["text_primary"], font=("Segoe UI", zone_px, "bold"))
 
         elif self.layout_mode == "swimlane":

@@ -483,6 +483,9 @@ class CozyProofChatDock(tk.Frame):
             self.btn_toggle_min.config(text="▾")
             self.place_configure(width=456)
 
+    def set_node_map(self, node_map: dict[str, dict]) -> None:
+        self.node_map = node_map
+
     def set_node(self, node: dict) -> None:
         self.current_node = node
         self.focus_step_idx = 0
